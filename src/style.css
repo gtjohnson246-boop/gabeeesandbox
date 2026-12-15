@@ -71,9 +71,12 @@ body {
 
 .hint {
   bottom: 28px;
+  max-width: calc(100vw - 24px);
   padding: 10px 16px;
   color: #dfe5df;
   font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .status {

@@ -9,4 +9,4 @@ npm install
 npm run dev
 ```
 
-Click the tactical NPC or press **Space** to stab it. Each stab triggers a blood particle effect.
+Use **WASD** or the arrow keys to roam around the arena, and right-drag to look around. Click the tactical NPC or press **Space** to stab it; each stab triggers a blood particle effect.

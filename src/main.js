@@ -6,7 +6,7 @@ const app = document.querySelector('#app');
 app.innerHTML = `
   <canvas id="scene"></canvas>
   <div class="crosshair"></div>
-  <div class="hint"><strong>Click NPC</strong> or press <kbd>Space</kbd> to stab</div>
+  <div class="hint"><kbd>WASD</kbd> move <span>•</span> right-drag look <span>•</span> click NPC or <kbd>Space</kbd> stab</div>
   <div class="status">Tactical NPC</div>
 `;
 
@@ -23,8 +23,10 @@ scene.background = new THREE.Color(0xc8d0ca);
 scene.fog = new THREE.Fog(0xc8d0ca, 9, 18);
 
 const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(0, 2.1, 6.2);
-camera.lookAt(0, 1.15, 0);
+camera.position.set(0, 1.65, 6.2);
+camera.rotation.order = 'YXZ';
+camera.rotation.set(-0.035, 0, 0);
+scene.add(camera);
 
 scene.add(new THREE.HemisphereLight(0xe6edf4, 0x3b3d32, 2.2));
 const sun = new THREE.DirectionalLight(0xfff1d2, 3.2);
@@ -104,9 +106,19 @@ const grip = new THREE.Mesh(
 );
 grip.position.y = -0.16;
 swordGroup.add(blade, guard, grip);
-swordGroup.position.set(1.15, 1.15, 1.55);
-swordGroup.rotation.set(-0.15, -0.28, -1.05);
-scene.add(swordGroup);
+swordGroup.scale.setScalar(0.25);
+swordGroup.position.set(0.1, -0.28, -1.1);
+swordGroup.rotation.set(0.05, 0.2, -0.55);
+camera.add(swordGroup);
+
+const moveKeys = new Set();
+const movement = new THREE.Vector3();
+const forward = new THREE.Vector3();
+const right = new THREE.Vector3();
+const mapBounds = 7.25;
+const moveSpeed = 3.5;
+const lookSensitivity = 0.0025;
+let isLooking = false;
 
 function spawnBlood(origin) {
   const count = 70;
@@ -143,7 +155,11 @@ function stab() {
   attackTime = 0.48;
   stabCount++;
   npcHealth = Math.max(0, npcHealth - 0.34);
-  spawnBlood(new THREE.Vector3(0.02, 1.28, 0.42));
+  const hitOrigin = new THREE.Vector3(0.02, 1.28, 0);
+  const towardCamera = new THREE.Vector3().subVectors(camera.position, npc.position);
+  towardCamera.y = 0;
+  hitOrigin.addScaledVector(towardCamera.normalize(), 0.42);
+  spawnBlood(hitOrigin);
   document.querySelector('.status').textContent = `Tactical NPC • Hits: ${stabCount}`;
 
   if (walkingAction) {
@@ -154,6 +170,13 @@ function stab() {
 }
 
 canvas.addEventListener('pointerdown', (event) => {
+  if (event.button === 2) {
+    isLooking = true;
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    return;
+  }
+  if (event.button !== 0) return;
   const rect = canvas.getBoundingClientRect();
   const pointer = new THREE.Vector2(
     ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -166,12 +189,36 @@ canvas.addEventListener('pointerdown', (event) => {
   }
 });
 
+canvas.addEventListener('pointermove', (event) => {
+  if (!isLooking) return;
+  camera.rotation.y -= event.movementX * lookSensitivity;
+  camera.rotation.x = THREE.MathUtils.clamp(
+    camera.rotation.x - event.movementY * lookSensitivity,
+    -1.2,
+    1.2
+  );
+});
+
+canvas.addEventListener('pointerup', (event) => {
+  if (event.button === 2) isLooking = false;
+});
+canvas.addEventListener('pointercancel', () => {
+  isLooking = false;
+});
+canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'Space') {
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
+    moveKeys.add(event.code);
+    event.preventDefault();
+  } else if (event.code === 'Space') {
     event.preventDefault();
     stab();
   }
 });
+
+window.addEventListener('keyup', (event) => moveKeys.delete(event.code));
+window.addEventListener('blur', () => moveKeys.clear());
 
 const clock = new THREE.Clock();
 function animate() {
@@ -179,6 +226,23 @@ function animate() {
   const delta = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
   if (mixer) mixer.update(delta);
+
+  forward.set(-Math.sin(camera.rotation.y), 0, -Math.cos(camera.rotation.y));
+  right.set(-forward.z, 0, forward.x);
+  movement.set(0, 0, 0);
+  if (moveKeys.has('KeyW') || moveKeys.has('ArrowUp')) movement.add(forward);
+  if (moveKeys.has('KeyS') || moveKeys.has('ArrowDown')) movement.sub(forward);
+  if (moveKeys.has('KeyD') || moveKeys.has('ArrowRight')) movement.add(right);
+  if (moveKeys.has('KeyA') || moveKeys.has('ArrowLeft')) movement.sub(right);
+  if (movement.lengthSq() > 0) {
+    movement.normalize().multiplyScalar(moveSpeed * delta);
+    camera.position.add(movement);
+    const distanceFromCenter = Math.hypot(camera.position.x, camera.position.z);
+    if (distanceFromCenter > mapBounds) {
+      camera.position.x *= mapBounds / distanceFromCenter;
+      camera.position.z *= mapBounds / distanceFromCenter;
+    }
+  }
 
   if (npc) {
     npc.position.y = Math.sin(elapsed * 1.7) * 0.012;
@@ -188,11 +252,11 @@ function animate() {
     attackTime -= delta;
     const progress = 1 - Math.max(0, attackTime) / 0.48;
     const reach = Math.sin(progress * Math.PI);
-    swordGroup.position.set(0.55 - reach * 0.55, 1.08 - reach * 0.12, 1.55 - reach * 1.05);
-    swordGroup.rotation.set(-0.15 - reach * 0.45, -0.28, -1.05 + reach * 0.7);
+    swordGroup.position.set(0.1 - reach * 0.12, -0.28 + reach * 0.05, -1.1 - reach * 0.25);
+    swordGroup.rotation.set(0.05 - reach * 0.45, 0.2, -0.55 + reach * 0.55);
   } else {
-    swordGroup.position.set(1.15, 1.15, 1.55);
-    swordGroup.rotation.set(-0.15, -0.28, -1.05);
+    swordGroup.position.set(0.1, -0.28, -1.1);
+    swordGroup.rotation.set(0.05, 0.2, -0.55);
   }
 
   for (let i = bloodEffects.length - 1; i >= 0; i--) {
