@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { GLTFLoader } from "./vendor/three/GLTFLoader.js";
 
 const canvas = document.querySelector("#world");
 const startScreen = document.querySelector("#start-screen");
@@ -11,6 +11,7 @@ const clock = new THREE.Clock();
 const loader = new GLTFLoader();
 const keys = new Set();
 const targets = [];
+const colliders = [];
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#b5c3c0");
@@ -78,12 +79,36 @@ function box(width, height, depth, material, position, castShadow = true) {
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   scene.add(mesh);
+  colliders.push({ x: position[0], z: position[2], halfWidth: width / 2, halfDepth: depth / 2 });
   return mesh;
+}
+
+function canOccupy(x, z) {
+  const playerRadius = 0.38;
+  for (const collider of colliders) {
+    if (collider.disabled) continue;
+    const closestX = THREE.MathUtils.clamp(x, collider.x - collider.halfWidth, collider.x + collider.halfWidth);
+    const closestZ = THREE.MathUtils.clamp(z, collider.z - collider.halfDepth, collider.z + collider.halfDepth);
+    const dx = x - closestX;
+    const dz = z - closestZ;
+    if (dx * dx + dz * dz < playerRadius * playerRadius) return false;
+  }
+  return true;
+}
+
+function movePlayerAxis(axis, amount) {
+  const nextX = axis === "x" ? playerPosition.x + amount : playerPosition.x;
+  const nextZ = axis === "z" ? playerPosition.z + amount : playerPosition.z;
+  if (canOccupy(nextX, nextZ)) {
+    playerPosition.x = nextX;
+    playerPosition.z = nextZ;
+  }
 }
 
 function makeTarget(x, z, color, label) {
   const group = new THREE.Group();
   group.position.set(x, 0, z);
+  colliders.push({ x, z, halfWidth: 0.5, halfDepth: 0.5 });
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.62, 0.18, 12), mats.dark);
   base.position.y = 0.09;
   base.castShadow = true;
@@ -107,7 +132,8 @@ function makeTarget(x, z, color, label) {
   targetDisk.position.set(0, 1.35, 0.385);
   group.add(targetDisk);
   scene.add(group);
-  targets.push({ group, health: 3, label, center: new THREE.Vector3(x, 1.35, z) });
+  const collider = colliders[colliders.length - 1];
+  targets.push({ group, health: 3, label, center: new THREE.Vector3(x, 1.35, z), collider });
 }
 
 makeTarget(-5, -9, "#6d9c9b", "BLUE TARGET");
@@ -135,6 +161,8 @@ pedestal.add(pedestalTop);
 const pedestalBand = new THREE.Mesh(new THREE.CylinderGeometry(0.63, 0.63, 0.035, 8), mats.lime);
 pedestalBand.position.y = 0.25;
 pedestal.add(pedestalBand);
+const pedestalCollider = { x: 0, z: 4.1, halfWidth: 0.82, halfDepth: 0.82 };
+colliders.push(pedestalCollider);
 
 const handsPivot = new THREE.Group();
 camera.add(handsPivot);
@@ -235,11 +263,15 @@ function getFlatForward() {
 
 function interact() {
   if (!swordPickup || hasSword) return;
-  const distance = playerPosition.distanceTo(swordPickup.position);
+  const distance = Math.hypot(
+    playerPosition.x - swordPickup.position.x,
+    playerPosition.z - swordPickup.position.z
+  );
   if (distance > 2.15) return;
   scene.remove(swordPickup);
   swordPickup = null;
   pedestal.visible = false;
+  pedestalCollider.disabled = true;
   setHasSword(true);
   showToast("SWORD PICKED UP · READY TO SWING");
 }
@@ -270,8 +302,11 @@ function attack() {
       closest.group.position.x += forward.x * 0.16;
       closest.group.position.z += forward.z * 0.16;
       closest.center.set(closest.group.position.x, 1.35, closest.group.position.z);
+      closest.collider.x = closest.group.position.x;
+      closest.collider.z = closest.group.position.z;
       showToast(`${closest.label} · ${closest.health} HIT${closest.health === 1 ? "" : "S"} LEFT`);
     } else {
+      closest.collider.disabled = true;
       showToast(`${closest.label} DOWN · SPACE TO CELEBRATE`);
     }
   }
@@ -291,6 +326,7 @@ document.addEventListener("pointerlockchange", () => {
     startScreen.classList.add("hidden");
     pauseScreen.classList.add("hidden");
   } else if (started) {
+    keys.clear();
     pauseScreen.classList.remove("hidden");
   }
 });
@@ -303,10 +339,11 @@ document.addEventListener("mousemove", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (document.pointerLockElement !== canvas) return;
   keys.add(event.code);
   if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
   if (event.code === "KeyE") interact();
-  if (event.code === "Space" && playerPosition.y <= 1.701) verticalVelocity = 5.2;
+  if (event.code === "Space" && playerPosition.y <= 1.701 && !event.repeat) verticalVelocity = 5.2;
   if (event.code === "Escape") keys.clear();
 });
 document.addEventListener("keyup", (event) => keys.delete(event.code));
@@ -336,7 +373,10 @@ function update(delta) {
   if (moving) {
     direction.normalize();
     const speed = running ? 7.3 : 4.4;
-    playerPosition.addScaledVector(direction, speed * delta);
+    if (locked) {
+      movePlayerAxis("x", direction.x * speed * delta);
+      movePlayerAxis("z", direction.z * speed * delta);
+    }
   }
   if (running) stamina = Math.max(0, stamina - 29 * delta);
   else stamina = Math.min(100, stamina + 18 * delta);
@@ -366,7 +406,10 @@ function update(delta) {
   if (swordPickup) {
     swordPickup.rotation.y += delta * 0.7;
     swordPickup.position.y = 0.6 + Math.sin(elapsed * 2.3) * 0.08;
-    const close = playerPosition.distanceTo(swordPickup.position) < 2.15;
+    const close = Math.hypot(
+      playerPosition.x - swordPickup.position.x,
+      playerPosition.z - swordPickup.position.z
+    ) < 2.15;
     prompt.innerHTML = close ? "<kbd>E</kbd> PICK UP SHORT SWORD" : "";
     prompt.classList.toggle("visible", close && locked);
   } else {

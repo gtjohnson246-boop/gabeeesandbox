@@ -10,7 +10,7 @@ Serve this folder over HTTP (ES modules and model files need a web server), then
 python3 -m http.server 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000) and select **Enter Sandbox**. Three.js is loaded from jsDelivr.
+Open [http://localhost:8000](http://localhost:8000) and select **Enter Sandbox**. Three.js and the GLTF loader are bundled locally in `vendor/three/`.
 
 ## Controls
 
